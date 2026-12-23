@@ -73,6 +73,9 @@ int main(int argc, char** argv) {
         check(std::string(kQwen4A3bReserve.docs).find(std::to_string(kQwen4A3bReserve.mib)) != std::string::npos &&
               std::string(kQwen4A3bReserve.docs).find(std::to_string(kQwen4expReserve.mib)) != std::string::npos,
               "docs: Qwen4-35B-A3B's 544 and the paging drivers' 700 are the table's");
+        check(kQwen4PleVramPagingReserveMib == 300 &&
+              std::string(kQwen4A3bReserve.docs).find(std::to_string(kQwen4expReserve.mib + kQwen4PleVramPagingReserveMib)) != std::string::npos,
+              "docs: the 1000 a paging driver keeps with the n-gram table in VRAM is the table's");
         check(std::string(kHy4flashReserve.docs).find(std::to_string(kHy4flashReserve.mib)) != std::string::npos &&
               std::string(kHy4flashReserve.docs).find(std::to_string(kHy4flashReserve.split_card_mib)) != std::string::npos,
               "docs: Hy4-flash's one-card and split values are the table's");

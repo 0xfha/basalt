@@ -30,7 +30,13 @@ inline constexpr VramReserveDefault kQwen4A3bReserve = {
     "qwen4exp-a3b", 544, 544,
     "the graphs, the hit scratch and the head beside an expert cache that already counts what loads after it, where a "
     "full card fails an allocation; a driver that pages device memory keeps qwen4exp's",
-    "544 on Qwen4-35B-A3B (700 on Windows and WSL2, which page device memory), also lowered to 300 on a card with too few slots"};
+    "544 on Qwen4-35B-A3B (700 on Windows and WSL2, which page device memory, 1000 there with the n-gram table in VRAM), also lowered to 300 on a card with too few slots"};
+
+/// What a start with the n-gram table in VRAM adds to an unset reserve on a driver that pages device memory. Such a start
+/// fills the card, and the driver's own count of free memory is above what is free: with 700 MiB an RTX 5090 on Windows
+/// peaked with about 0.8 GiB of dedicated memory free, the driver moved parts of the engine's memory to system memory and
+/// back, and decode ran 2 to 5 times slower until a device wait timed out. With 1000 MiB the peak leaves about 1.1 GiB.
+inline constexpr int kQwen4PleVramPagingReserveMib = 300;
 
 /// The reserve an unset value shrinks to on a card the default leaves too few expert slots (qwen4exp).
 inline constexpr int kQwen4expSmallCardReserveMib = 300;

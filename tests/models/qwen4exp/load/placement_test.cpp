@@ -32,11 +32,17 @@ int main() {
     CHECK(!ple_card_error("ram", 2));
     CHECK(!ple_card_error("direct", 2));
     CHECK(!ple_card_error("auto", 2));
-    CHECK(start_reserve(true, 0, true, false, 128).mib == 128);
-    CHECK(start_reserve(true, 100, false, true, 256).mib == 256);
-    CHECK(start_reserve(true, 1024, true, true, 256).mib == 1024);
-    CHECK(start_reserve(false, 0, true, false, 128).mib == basalt::models::kQwen4A3bReserve.mib);
-    CHECK(start_reserve(false, 0, true, true, 256).mib == basalt::models::kQwen4expReserve.mib);
+    CHECK(start_reserve(true, 0, true, false, 128, false).mib == 128);
+    CHECK(start_reserve(true, 100, false, true, 256, false).mib == 256);
+    CHECK(start_reserve(true, 1024, true, true, 256, false).mib == 1024);
+    CHECK(start_reserve(false, 0, true, false, 128, false).mib == basalt::models::kQwen4A3bReserve.mib);
+    CHECK(start_reserve(false, 0, true, true, 256, false).mib == basalt::models::kQwen4expReserve.mib);
+    // The table in VRAM fills the card. A driver that pages device memory then needs more spare; a value given is kept.
+    const int paged = basalt::models::kQwen4expReserve.mib + basalt::models::kQwen4PleVramPagingReserveMib;
+    CHECK(start_reserve(false, 0, true, true, 256, true).mib == paged);
+    CHECK(start_reserve(false, 0, false, true, 256, true).mib == paged);
+    CHECK(start_reserve(false, 0, true, false, 128, true).mib == basalt::models::kQwen4A3bReserve.mib);
+    CHECK(start_reserve(true, 700, true, true, 256, true).mib == 700);
 
     basalt::core::ModelSources src;
     src.dmtp.path = src.dflash2.path = "pack";

@@ -13,8 +13,10 @@ inline const char* ple_card_error(const std::string& mode, size_t cards) {
     return mode == "vram" && cards != 1 ? "--ple-io vram requires one GPU per engine" : nullptr;
 }
 
-inline program::VramReserve start_reserve(bool given, int mib, bool a3b, bool paging, int floor) {
-    return program::resolve_vram_reserve(given, mib, a3b && !paging ? kQwen4A3bReserve.mib : kQwen4expReserve.mib, floor);
+// One reserve for the plan and the start. The table in VRAM fills the card, which a driver that pages cannot run full.
+inline program::VramReserve start_reserve(bool given, int mib, bool a3b, bool paging, int floor, bool ple_vram) {
+    const int unset = (a3b && !paging ? kQwen4A3bReserve.mib : kQwen4expReserve.mib) + (ple_vram && paging ? kQwen4PleVramPagingReserveMib : 0);
+    return program::resolve_vram_reserve(given, mib, unset, floor);
 }
 
 struct Drafters {

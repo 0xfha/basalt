@@ -522,7 +522,7 @@ void plan_one(const model::MemoryAsk& ask, model::MemoryPlan& p, const PlanPack&
     c.free = ask.cards[0].free;
     c.total = ask.cards[0].total;
     const auto reserve = generate::start_reserve(o.vram_reserve_given, o.vram_reserve_mib, shape_of(g) == kA3bShape,
-                                                  platform::gpu_memory_pages(), serve::vram_floor_mib());
+                                                  platform::gpu_memory_pages(), serve::vram_floor_mib(), ask.req.ple_io == "vram");
     c.reserve = (uint64_t) reserve.mib * kMiB;
 
     // the weights the start lays out before the cache (read_pack)

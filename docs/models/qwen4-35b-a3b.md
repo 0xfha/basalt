@@ -165,6 +165,10 @@ and available commit allow for the table, expert storage, reserve and safety mar
 reads. An explicit `--ple-io direct` always reads from disk. For an explicit `--expert-cache N`, the planner checks
 the requested cache at startup separately from how many experts can stay on the card as the context grows.
 
+A table in VRAM fills the card. Windows and WSL2 page device memory, and a card filled to the usual 700 MiB
+reserve stalled decode there, so with the table in VRAM an unset `--vram-reserve-mib` is 1000 on those systems.
+A value given is kept.
+
 With `--ple-io direct`, `--ple-row-cache N` sets a per-reader limit rounded down to a multiple of eight.
 The index costs eight bytes per slot. Row storage grows in blocks of up to 4096 rows as requests arrive.
 Each group of eight slots evicts its least recently used row. Eviction reuses storage and closing the reader

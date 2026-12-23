@@ -262,7 +262,7 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
     constexpr int kPairMib0 = serve::kPipeReserveMib;
     {
         const auto reserve = start_reserve(o.vram_reserve_given, o.vram_reserve_mib, a3b_pack,
-                                           basalt::platform::gpu_memory_pages(), vram_floor_mib());
+                                           basalt::platform::gpu_memory_pages(), vram_floor_mib(), o.ple_io == "vram");
         basalt::program::log_vram_reserve("basalt generate", reserve);
         o.vram_reserve_mib = reserve.mib;
     }
