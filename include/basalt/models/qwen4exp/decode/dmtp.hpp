@@ -66,8 +66,10 @@ public:
 
     /// The bytes `load` and `bind` place on the device for `sessions` ring sets (weights, rings, scratch, the head's 2-bit
     /// copy for a Q8_0 head of `head_bytes`).  The full-attention layers' rings hold `ctx_cells` positions each.
+    /// Pass zero head bytes when accounting for bind_bytes separately. The optional output is the weight portion
+    /// of the total after rounding.
     static uint64_t plan_bytes(const DmtpConfig& c, const ModelGeometry& g, int sessions, uint64_t section_bytes,
-                               uint64_t head_bytes, int64_t ctx_cells, DmtpWeights wf);
+                               uint64_t head_bytes, int64_t ctx_cells, DmtpWeights wf, uint64_t* weights = nullptr);
     /// Reads the section's weights to the current device (rounded as `wf` says) and allocates `sessions` ring sets; the
     /// full-attention layers' rings hold `ctx_cells` positions; `vocab`: the draft vocabulary (int32 ids), empty for none.
     bool load(const FileRange& section, const FileRange& vocab, const Json& meta, const ModelGeometry& g, int sessions,

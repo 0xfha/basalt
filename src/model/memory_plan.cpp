@@ -11,10 +11,12 @@
 namespace basalt::model {
 
 void MemoryAsk::sample_host() {
-    platform::HostMemory m;
-    const bool known = platform::host_available_memory(m);
-    host_available = known ? m.available : platform::available_memory();
-    optional_pin_room = known ? m.optional_pin_room() : 0;
+    if (!platform::host_available_memory(host_room)) {
+        host_room = {};
+        host_room.available = platform::available_memory();
+        host_room.pinnable = platform::pinnable_memory();
+    }
+    host_available = host_room.available;
 }
 
 void ModelAdapter::plan_memory(const MemoryAsk& ask, MemoryPlan& out) const {
@@ -322,9 +324,10 @@ std::string memory_json(const ModelAdapter& adapter, MemoryAsk ask) {
             settle(p);
             return full ? p.verdict == "fits" : p.verdict != "no";
         };
+        const int64_t lo = std::max<int64_t>(plan.shortest, kContextStep);   // the model's floor, stepped up by the search
         const int64_t hi = std::max<int64_t>(plan.longest, kContextStep);
-        const int64_t starts = largest_context(kContextStep, hi, kContextStep, [&](int64_t c) { return at(c, false); });
-        const int64_t fits = starts > 0 ? largest_context(kContextStep, starts, kContextStep, [&](int64_t c) { return at(c, true); }) : 0;
+        const int64_t starts = largest_context(lo, hi, kContextStep, [&](int64_t c) { return at(c, false); });
+        const int64_t fits = starts > 0 ? largest_context(lo, starts, kContextStep, [&](int64_t c) { return at(c, true); }) : 0;
         largest += (largest.empty() ? "" : ",") + quote(kv) + ":{\"starts\":" + inum(starts) + ",\"fits\":" + inum(fits) + "}";
     }
     return "{" + plan_json(plan) + ",\"largest_context\":{" + largest + "}}";

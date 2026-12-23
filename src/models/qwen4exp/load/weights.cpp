@@ -3,6 +3,7 @@
 #include "basalt/core/device_copy.hpp"
 #include "basalt/models/qwen4exp/shared_names.hpp"
 #include "context.hpp"
+#include "placement.hpp"
 #include "basalt/core/loader.hpp"
 #include "basalt/kernels/native_mmvq.hpp"
 #include "basalt/kernels/window_gemm.hpp"
@@ -79,7 +80,7 @@ int weights(Context& context) {
             return 1;
         }
         dm_bytes = basalt::core::DmtpDrafter::plan_bytes(dc, g, std::max(o.batch, 1), srcs.dmtp.bytes, head_bytes,
-                                                         std::min(o.max_context, (int64_t) 262144),
+                                                         dmtp_cells(o.max_context),
                                                          basalt::core::dmtp_weights_of(o.dmtp_weights));
     }
     if (planned) {

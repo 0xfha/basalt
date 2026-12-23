@@ -41,6 +41,7 @@ public:
     PreTokenizer pretokenizer() const override { return {}; }
     basalt::program::grammar::ToolForm tool_form() const override { return {}; }
     KvFormats kv_formats() const override { return {{"fp16"}, {"fp8"}}; }
+    int64_t shortest = 0;   // a context floor: under it the plan refuses before it has a card
     void plan_memory(const MemoryAsk& ask, MemoryPlan& p) const override {
         if (ask.cards.empty()) {
             p.reason = "made-up: no card";
@@ -49,6 +50,11 @@ public:
         p.kv = ask.kv;
         p.context = ask.context;
         p.longest = 262144;
+        p.shortest = shortest;
+        if (ask.context < shortest) {
+            p.why = "made-up: context under the floor";
+            return;
+        }
         p.experts_total = 64;
         p.experts_total_bytes = 64 * 32 * kMiB;
         CardMemory c;
@@ -259,7 +265,9 @@ static void auto_ple_test() {
     MemoryAsk ask;
     ask.cards.resize(1);
     ask.req.ple_io = "auto";
-    ask.host_available = ask.optional_pin_room = 100;
+    auto& host = ask.host_room;
+    const uint64_t overhead = basalt::core::kPostPlanHostBytes;
+    host.available = host.pinnable = host.uncommitted = overhead + 100;
     MemoryPlan gpu, ram;
     gpu.cards.resize(1);
     gpu.cards[0].ple = 60;
@@ -269,8 +277,17 @@ static void auto_ple_test() {
     ram.host.ple = 60;
     ram.host.expert_bytes = 20;
     ram.host.pinned = 10;
-    const auto mode = [&](bool unified = false) {
-        return basalt::models::qwen4exp::plan_auto_ple(ask, 10, unified, [&](const MemoryAsk& a, MemoryPlan& p) {
+    basalt::models::qwen4exp::generate::AutoPleInputs device;
+    using basalt::models::qwen4exp::automatic_ple;
+    for (bool integrated : {true, false}) {
+        CHECK(automatic_ple("direct", false, integrated) == integrated);
+        CHECK(!automatic_ple("direct", true, integrated));
+        CHECK(automatic_ple("auto", true, integrated));
+        CHECK(!automatic_ple("vram", true, integrated));
+        CHECK(!automatic_ple("ram", true, integrated));
+    }
+    const auto mode = [&](uint64_t reserve = 10) {
+        return basalt::models::qwen4exp::plan_auto_ple(ask, reserve, device, [&](const MemoryAsk& a, MemoryPlan& p) {
             CHECK(a.reads == ask.reads);
             if (a.req.ple_io == "vram") p = gpu;
             else if (a.req.ple_io == "ram") p = ram;
@@ -278,19 +295,47 @@ static void auto_ple_test() {
         }).host.ple_mode;
     };
     CHECK(mode() == "vram");
-    CHECK(mode(true) == "direct");
+    device.integrated = true;
+    device.margin_bytes = 0;
+    host.available = 90;
+    ram.experts_total_bytes = 20;
+    CHECK(mode() == "ram");
+    host.ancestor_available = 89;
+    CHECK(mode() == "direct");
+    device.carveout_free = 1;
+    CHECK(mode() == "ram");
+    device.commit_available = 89;
+    CHECK(mode() == "direct");
+    device.commit_available = 90;
+    CHECK(mode() == "ram");
+    device.commit_available.reset();
+    host.ancestor_available = ~uint64_t{0};
+    host.available = 8ull << 30;
+    host.cgroup_available = (2ull << 30) + 79;
+    CHECK(mode(4ull << 30) == "ram");
+    --host.cgroup_available;
+    CHECK(mode(4ull << 30) == "direct");
+    host.cgroup_available = ~uint64_t{0};
+    host.available = overhead + 100;
+    device = {};
     gpu.cards[0].experts_full = 7;
     CHECK(mode() == "ram");   // exact fit including the reserve
-    ask.optional_pin_room = 99;
+    host.ancestor_available = overhead + 99;
     CHECK(mode() == "direct");
-    ask.optional_pin_room = 0;
+    host.ancestor_available = ~uint64_t{0};
+    host.cgroup_available = overhead + 99;
     CHECK(mode() == "direct");
-    ask.optional_pin_room = 100;
-    ask.host_available = 99;
+    host.cgroup_available = ~uint64_t{0};
+    host.uncommitted = overhead + 99;
     CHECK(mode() == "direct");
-    ask.host_available = 5;
+    host.uncommitted = 0;
     CHECK(mode() == "direct");
-    ask.host_available = 100;
+    host.uncommitted = overhead + 100;
+    host.pinnable = overhead + 99;
+    CHECK(mode() == "direct");
+    host.pinnable = 5;
+    CHECK(mode() == "direct");
+    host.pinnable = overhead + 100;
     gpu.cards[0].experts_full = 8;
     gpu.reason = "unsupported table format";
     CHECK(mode() == "ram");
@@ -361,6 +406,16 @@ int main() {
         // fp16: it starts while weights, KV and reserve fit (7 GiB of KV: 114688 tokens), every expert stays while 2 GiB
         // more fit too (81920 tokens); fp8 halves the KV
         CHECK(has(j, "\"largest_context\":{\"fp16\":{\"starts\":114688,\"fits\":81920},\"fp8\":{\"starts\":229376,\"fits\":163840}}"));
+    }
+    // a context floor off the search's step (2112): both searches start at it, for an ask under the floor too
+    {
+        Planner floored;
+        floored.shortest = 2112;
+        const char* largest = "\"largest_context\":{\"fp16\":{\"starts\":114688,\"fits\":81920},\"fp8\":{\"starts\":229376,\"fits\":163840}}";
+        CHECK(has(memory_json(floored, ask("fp16", 32768)), largest));
+        const std::string j = memory_json(floored, ask("fp16", 1024));
+        CHECK(has(j, "\"context\":1024,\"verdict\":\"no\""));
+        CHECK(has(j, largest));
     }
     // a context whose KV leaves room for some experts only: it starts with the rest in RAM
     {

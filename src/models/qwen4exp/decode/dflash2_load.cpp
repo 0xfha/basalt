@@ -37,6 +37,7 @@ namespace {
 struct LaneSize {
     Dflash2Drafter::TapLayout taps;
     int64_t act = 0, kv = 0;
+    size_t partial_floats = 0, tickets = 0;
 };
 LaneSize lane_size(const Dflash2Config& c, int64_t n_embd, Dflash2Drafter::TapLayout taps, int64_t draft_rows) {
     const int64_t NT = (int64_t) c.targets.size(), AQ = (int64_t) c.n_head * c.head_dim;
@@ -44,12 +45,41 @@ LaneSize lane_size(const Dflash2Config& c, int64_t n_embd, Dflash2Drafter::TapLa
     const int64_t rows = taps.scratch_rows;
     z.act = std::max(rows * NT * n_embd, draft_rows * std::max({n_embd, AQ, (int64_t) c.ff}));
     z.kv = std::max(draft_rows, std::min((int64_t) c.layers * rows, (int64_t) Dflash2Drafter::kTapRows));
+    // the window gemm's workspace: every call shape, for the most rows a call takes
+    const int64_t N = n_embd, groups = N / c.conv_group, KV = (int64_t) c.n_kv * c.head_dim;
+    auto need = [&](int64_t K, std::initializer_list<int64_t> outputs, int T) {
+        for (wg::Format f : {wg::Format::Bf16, wg::Format::Q8, wg::Format::Nvfp4}) {
+            wg::Call cl;
+            cl.fmt = f;
+            cl.K = K;
+            cl.n = 0;
+            for (int64_t r : outputs) cl.m[cl.n++].rows = r;
+            size_t p = 0, t = 0;
+            wg::workspace_need(cl, p, t);
+            const size_t gr = (size_t) (T + wg::kRows - 1) / wg::kRows;
+            z.partial_floats = std::max(z.partial_floats, p * gr);
+            z.tickets = std::max(z.tickets, t * gr);
+        }
+    };
+    need(N * NT, {N}, (int) rows);
+    need(N, {KV, KV}, (int) rows);
+    if (c.layers > 1) need(N, {KV, KV, KV}, (int) rows);
+    if (draft_rows > 0) {
+        const int batch = (int) draft_rows;
+        need(N, {4LL * groups}, batch);
+        need(N, {AQ, KV, KV}, batch);
+        need(AQ, {N}, batch);
+        need(N, {c.ff, c.ff}, batch);
+        need(c.ff, {N}, batch);
+        need(N, {c.rank}, batch);
+    }
     return z;
 }
 uint64_t lane_bytes(const Dflash2Config& c, int64_t n_embd, const LaneSize& z, bool mapped = false) {
     const int64_t NT = (int64_t) c.targets.size(), KV = (int64_t) c.n_kv * c.head_dim;
     const uint64_t taps_b = z.taps.device_bytes(NT * n_embd, mapped);
-    return taps_b + z.act * 2 + z.taps.scratch_rows * (n_embd + 3) * 4 + 2 * z.kv * KV * 4;
+    return taps_b + z.act * 2 + z.taps.scratch_rows * (n_embd + 3) * 4 + 2 * z.kv * KV * 4 +
+           (z.partial_floats + z.tickets) * 4;
 }
 
 // An integer setting in int's range (a value outside it is refused, not truncated).
@@ -131,7 +161,7 @@ uint64_t Dflash2Drafter::plan_bytes(const Dflash2Config& c, const ModelGeometry&
     const uint64_t att = kernels::gqa_decode_scratch_floats(cap + c.block, (int) rows, c.n_head, c.head_dim) * 4;
     // the head's top-k scratch (rows of an int8 head of these bytes, at most)
     const uint64_t topk = kernels::head_topk::scratch_bytes((int64_t) (head_bytes / (uint64_t) g.n_embd), (int) rows);
-    return section_bytes + rings + taps + topk + solo + (uint64_t) rows * per_row + att + (64ull << 20);
+    return section_bytes + rings + taps + topk + solo + (uint64_t) rows * per_row + att;
 }
 
 bool Dflash2Drafter::map_selector_codebooks(const uint16_t* pred, const uint16_t* succ, size_t bytes) {
@@ -237,8 +267,7 @@ bool Dflash2Drafter::load(const FileRange& section, const FileRange& vocab, cons
     const uint64_t cut[2] = {std::min(pred_off, succ_off), std::max(pred_off, succ_off)};   // in the section's order
     std::vector<int32_t> listed;
     // the shortlist keeps the device offsets past each cut aligned, and takes codebooks that do not overlap
-    bool shortlist = dflash2_head_mode(vocab_.empty() ? 0 : vocab_.size()) == Dflash2Head::Listed &&
-                     table_bytes % 256 == 0 && cut[0] + table_bytes <= cut[1];
+    bool shortlist = dflash2_shortlist(vocab_, table_bytes, cut[0], cut[1]);
     if (shortlist) {
         if (!dflash2_read_list(vocab_, sel_rows_, c_.top_k, listed, err)) return false;
         if (!map_selector_codebooks(pred_data, succ_data, table_bytes)) {
@@ -481,47 +510,19 @@ bool Dflash2Drafter::load(const FileRange& section, const FileRange& vocab, cons
         return false;
     }
     cudaMemset(picks_, 0, (size_t) (RB + 64) * 4);
-    // the window gemm's workspace: every call shape, for the most rows a call takes
-    size_t need_p = 0, need_t = 0;
-    auto need = [&](int64_t K, std::initializer_list<int64_t> rows, int T) {
-        for (wg::Format f : {wg::Format::Bf16, wg::Format::Q8, wg::Format::Nvfp4}) {
-            wg::Call cl;
-            cl.fmt = f;
-            cl.K = K;
-            cl.n = 0;
-            for (int64_t r : rows) cl.m[cl.n++].rows = r;
-            size_t p = 0, t = 0;
-            wg::workspace_need(cl, p, t);
-            const size_t gr = (size_t) (T + wg::kRows - 1) / wg::kRows;
-            need_p = std::max(need_p, p * gr);
-            need_t = std::max(need_t, t * gr);
-        }
-    };
-    // a lane's own: a commit's shapes (kv_project's K and V products, up to kMaxMatrices a call), lane 0's also a draft's
     for (int k = 0; k < 2; ++k) {
         Lane& ln = lane_[k];
-        need_p = need_t = 0;
-        need(N * NT, {N}, ln.scratch_rows);
-        need(N, {KV, KV}, ln.scratch_rows);
-        if (c_.layers > 1) need(N, {KV, KV, KV}, ln.scratch_rows);
-        if (k == 0) {
-            need(N, {4LL * groups}, RB);
-            need(N, {AQ, KV, KV}, RB);
-            need(AQ, {N}, RB);
-            need(N, {c_.ff, c_.ff}, RB);
-            need(c_.ff, {N}, RB);
-            need(N, {c_.rank}, RB);
-        }
-        ln.ws.partial = (float*) dev(need_p * 4, ok);
-        ln.ws.tickets = (int32_t*) dev(need_t * 4, ok);
-        ln.ws.partial_floats = need_p;
-        ln.ws.tickets_n = need_t;
-        if (ok) cudaMemset(ln.ws.tickets, 0, need_t * 4);
+        const auto& z = zs[k];
+        ln.ws.partial = (float*) dev(z.partial_floats * 4, ok);
+        ln.ws.tickets = (int32_t*) dev(z.tickets * 4, ok);
+        ln.ws.partial_floats = z.partial_floats;
+        ln.ws.tickets_n = z.tickets;
+        if (ok) cudaMemset(ln.ws.tickets, 0, z.tickets * 4);
     }
     if (!ok) { err = "dflash2: out of device memory for its workspace"; return false; }
     for (int k = 0; k < 2; ++k) {
         const bool mapped = k == 1 && lane1_taps_host_ != nullptr;
-        const uint64_t bytes = lane_bytes(c_, N, zs[k], mapped) + (lane_[k].ws.partial_floats + lane_[k].ws.tickets_n) * 4;
+        const uint64_t bytes = lane_bytes(c_, N, zs[k], mapped);
         basalt::log::info("basalt dflash2", "lane %d: %d tap rows (%d scratch, %s taps), %.1f MiB on the device",
                           k, lane_[k].rows, lane_[k].scratch_rows, mapped ? "mapped host" : "device",
                           (double) bytes / 1048576.0);

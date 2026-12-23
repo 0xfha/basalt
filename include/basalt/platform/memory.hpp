@@ -222,7 +222,7 @@ struct HostMemory {
     // Optional long-lived pins must leave room for commitments that have not faulted in.
     // Resident commitments overlap the pages already missing from pinnable.
     uint64_t uncommitted = 0;
-    uint64_t optional_pin_room() const { return pinnable < uncommitted ? pinnable : uncommitted; }
+    uint64_t optional_pin_room(uint64_t reserve = 0) const;
     void set_commitment(uint64_t physical, uint64_t committed) {
         uncommitted = physical > committed ? physical - committed : 0;
     }
@@ -316,6 +316,10 @@ inline uint64_t ram_usable(const HostMemory& m, uint64_t reserve, bool pinned = 
     const uint64_t cg_res = cgroup_ram_reserve(reserve);
     const uint64_t cg_room = m.cgroup_available > cg_res ? m.cgroup_available - cg_res : 0;
     return host_room < cg_room ? host_room : cg_room;
+}
+
+inline uint64_t HostMemory::optional_pin_room(uint64_t reserve) const {
+    return std::min(ram_usable(*this, reserve, true), uncommitted > reserve ? uncommitted - reserve : 0);
 }
 
 /// Binding `(available, floor)` pair for the serving RAM guard and conversation admission. `commit`: `available` is the

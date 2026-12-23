@@ -15,8 +15,8 @@ and RadixArk's DFlash 2 drafter:
 
 Routed experts are NVFP4, rounded against statistics of the inputs each expert sees (weighted scales with error feedback); the
 dense projections are int8 rows with one FP32 scale each, and the decode windows' output head an int8 copy of the same kind; the
-hyper-connections are read as FP8 rows (E4M3, one BF16 scale each); the n-gram table is IQ4_NL, which is most of the file and is read from the
-SSD (or from RAM with `--ple-io ram`); the vision tower, the MTP drafter with its draft vocabulary and the DFlash 2 drafter are
+hyper-connections are read as FP8 rows (E4M3, one BF16 scale each); the IQ4_NL n-gram table makes up most of the file and reads from the
+SSD by default. The vision tower, the MTP drafter with its draft vocabulary and the DFlash 2 drafter are
 inside. Every stage and its quality cost: [precision](../precision/qwen4-35b-a3b.md).
 
 Other sources convert with `convert.py --checkpoint`: RadixArk's NVFP4 checkpoint
@@ -38,7 +38,7 @@ STQ-Trellis (`PAIR1`, `experts.layout` v8) packs apply Hadamard-rotated trellis 
 | `Qwen4-35B-A3B-STQ-2.500bpw-8GB.basalt` | 2.50 | 9.52 GiB | 24.68 GiB | 8 GB |
 | `Qwen4-35B-A3B-STQ-2.000bpw-6GB-8GB.basalt` | 2.00 | 7.65 GiB | 22.80 GiB | 6–8 GB |
 
-Fixed non-expert VRAM overhead is about 4.5 GiB with DFlash 2 or 4.0 GiB with `--drafter mtp` before KV cache; experts that do not fit on the card stay in host RAM. With `--ple-io direct` (the default), the `10.73 GiB` n-gram table stays on NVMe (`0 GiB` extra RAM/VRAM); `--ple-io ram` locks it in host RAM.
+Fixed non-expert VRAM overhead is about 4.5 GiB with DFlash 2 or 4.0 GiB with `--drafter mtp` before KV cache; experts that do not fit on the card stay in host RAM. With `--ple-io direct` (the default on discrete GPUs), the `10.73 GiB` n-gram table stays on NVMe (`0 GiB` extra RAM/VRAM); `--ple-io ram` locks it in host RAM.
 
 EXL3/STQ packs run on one GPU only (`--gpu-mode peer` and `split` are refused at start; see [precision](../precision/qwen4-35b-a3b.md#stq-packs) for fp16-scored quality numbers vs. int8 serving examples):
 
@@ -111,7 +111,7 @@ Given on the command line or in a config file ([configuration](../configuration/
 
 | Setting | What it does here |
 | --- | --- |
-| `--ple-io direct` or `ram` | `direct` (the default) reads the n-gram table's rows from the SSD, so it takes no RAM of its own; `ram` locks the table in RAM at start and reads its rows faster. A rotational disk needs `ram`. |
+| `--ple-io direct`, `ram`, `vram` or `auto` | `direct` reads rows from the SSD. For a rotational disk, use `ram` to avoid random reads if the table fits in host RAM. `vram` loads the whole IQ4_NL or Q8_0 table on a single GPU. `auto` checks the memory plan before choosing a mode. |
 | `--kv` | `fp16` (default), `int8` (recommended) or `nvfp4` (7.0 KB a token against int8's 11.8; opt-in, [KV cache](#kv-cache-formats)). `k8v4` and `k8v5` are accepted as on Flash-Next and are not measured on this model. |
 | `--max-context` | Default 8,192, up to 1,048,576. |
 | `--drafter`, `--spec` | `dflash2` (the default) or `mtp`; `--spec` default 8, `0` turns drafting off ([drafting](#drafting)). |
@@ -157,6 +157,13 @@ structured output gained 4.0% and 15.2%, while prose lost 2.6%.
 [Both configurations, per-run measurements and reproduction steps](https://github.com/jemo19/basalt/tree/5ecca56057ccebaf23d373755b5a5ff0f76513e1)
 
 ### Direct n-gram row cache
+
+On discrete GPUs the default is `direct`. With `--ple-io auto`, the engine tries VRAM on a single GPU when the full
+context and all experts fit alongside the table and the reserve. Otherwise it tries locked RAM within the host
+budget, then direct reads. On integrated GPUs, `auto` and an omitted flag both choose RAM when physical memory
+and available commit allow for the table, expert storage, reserve and safety margin. Otherwise they use direct
+reads. An explicit `--ple-io direct` always reads from disk. For an explicit `--expert-cache N`, the planner checks
+the requested cache at startup separately from how many experts can stay on the card as the context grows.
 
 With `--ple-io direct`, `--ple-row-cache N` sets a per-reader limit rounded down to a multiple of eight.
 The index costs eight bytes per slot. Row storage grows in blocks of up to 4096 rows as requests arrive.

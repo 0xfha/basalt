@@ -4,6 +4,44 @@
 
 namespace basalt::models::qwen4exp::generate {
 
+bool start_profile(Options& o, const core::ModelGeometry& g, std::vector<std::pair<int32_t, int32_t>>& profile,
+                   int64_t& pslots, double& peer_hot_share, bool report, std::string& err) {
+    // --expert-profile-save's file from an earlier run of this model: the start places what that run's adaptive
+    // tier learned instead of the model's profile (the same format; another model's file is refused by its shape)
+    bool learned = false;
+    if (o.serve && !o.expert_profile_save.empty()) {
+        uint64_t bytes = 0;
+        std::string perr;
+        if (basalt::platform::file_size(o.expert_profile_save, bytes) && bytes > 0) {
+            if (basalt::core::read_expert_profile(basalt::core::FileRange(o.expert_profile_save), g.n_layers,
+                                                  g.n_expert, profile, pslots, perr)) {
+                learned = true;
+                o.expert_profile = o.expert_profile_save;
+            } else {
+                if (report) basalt::log::warn("basalt generate", "%s not used (%s): the engine's profile instead",
+                                  o.expert_profile_save.c_str(), perr.c_str());
+                profile.clear();
+            }
+        }
+    }
+    if (!learned && !basalt::core::read_expert_profile(basalt::core::FileRange(o.expert_profile), g.n_layers,
+                                                       g.n_expert, profile, pslots, err)) {
+        return false;
+    }
+    // Multi-GPU: the main card keeps the hottest pairs and one peer takes the pairs after its own.  With gpu-share given
+    // on two cards the hottest are interleaved main/peer by the peer's share (peer_hot_share_order), so both cards
+    // compute routed experts every layer.
+    if (o.gpus.mode == program::GpuMode::Peer && o.gpus.cards.size() == 2 && o.gpus.given.size() == 2) {
+        size_t at = 0, fill = 0;
+        peer_hot_share = o.gpus.given[1];
+        const size_t n_moved = peer_hot_share_order(profile, peer_hot_share, at, fill);
+        if (report && at > 0)
+            basalt::log::info("basalt generate", "peer hot share %.2f (gpu-share): %zu of the first %zu ranked pairs moved "
+                                 "behind rank %zu (the peer's)", peer_hot_share, n_moved, at, fill);
+    }
+    return true;
+}
+
 // A start-ending failure: one `basalt error:` line, which the server shows as the reason.  Returns the exit code.
 int fatal_start_error(const std::string& text) {
     basalt::log::error("basalt", "%s", text.c_str());

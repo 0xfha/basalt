@@ -7,6 +7,7 @@
 #include "models/qwen4exp/cli/kv_batch.hpp"
 #include "models/qwen4exp/cli/options.hpp"
 #include "context.hpp"
+#include "placement.hpp"
 #include "split_budget.hpp"
 #include "basalt/kernels/native_mmvq.hpp"
 #include "basalt/models/qwen4exp/kernels/kv_disk.hpp"
@@ -430,8 +431,7 @@ int sessions(Context& context) {
         const int64_t n_vocab0 = wo0 != nullptr ? wo0->ne1 : 0;
         const bool slot_windows = cli::kv_has_batch_kernels(o.kv, (int) o.kv_resident);
         const bool pf_borrow = *context.pf_borrow;
-        const uint64_t pin_map_est = (o.serve && o.resident_cpu_experts && o.resident_pin)
-            ? basalt::core::pin_mapping_bytes(*context.expert_total_bytes) : 0;
+        const uint64_t pin_map_est = split_expert_mapping(o.serve, o.resident_cpu_experts, o.resident_pin, *context.expert_total_bytes);
         int fit = o.batch;   // the slots every stage could carve
         for (size_t k = 0; k < bslot_ss.size(); ++k) {
             const int dev = k == 0 ? 0 : stages[k - 1]->dev;
@@ -731,7 +731,7 @@ int sessions(Context& context) {
     basalt::core::DmtpDrafter dmtp;
     if (!o.dmtp.empty() && o.spec >= 2 &&
         !dmtp.load(srcs.dmtp, srcs.mtp_draft_vocab, model_file.meta(), g, std::max(o.batch, 1),
-                   std::min(o.max_context, (int64_t) 262144), basalt::core::dmtp_weights_of(o.dmtp_weights), err)) {
+                   dmtp_cells(o.max_context), basalt::core::dmtp_weights_of(o.dmtp_weights), err)) {
         basalt::log::error("basalt generate", "%s%s", err.c_str(), vram_free_note().c_str());
         return 1;
     }

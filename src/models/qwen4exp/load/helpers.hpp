@@ -30,6 +30,8 @@ using engine_local::peer_hot_share_order;
 
 
 
+bool start_profile(Options& o, const core::ModelGeometry& g, std::vector<std::pair<int32_t, int32_t>>& profile,
+                   int64_t& pslots, double& peer_hot_share, bool report, std::string& err);
 int fatal_start_error(const std::string& text);
 std::string vram_free_note();
 // A checkpoint's bytes over every session (the primary, then each stage's) and each session's part the checkpoint pool

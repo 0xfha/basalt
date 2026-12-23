@@ -3,6 +3,7 @@
 // on its own (--draft-vocab) read and checked once for every drafter.
 #pragma once
 
+#include "basalt/core/alloc_granule.hpp"
 #include "basalt/core/model_file.hpp"
 #include "basalt/platform/file.hpp"
 
@@ -21,6 +22,17 @@ enum class Dflash2Head { Whole, Listed };
 /// The head's mode: a pack's draft vocabulary of `list_bytes` (0: none) decides Listed. Bind refuses a list it cannot
 /// read (of any size, a wrong one included) rather than treating it as absent.
 inline Dflash2Head dflash2_head_mode(uint64_t list_bytes) { return list_bytes > 0 ? Dflash2Head::Listed : Dflash2Head::Whole; }
+
+/// Only disjoint codebooks with aligned cuts can be replaced by the listed rows.
+inline bool dflash2_shortlist(const FileRange& vocab, uint64_t bytes, uint64_t first, uint64_t second) {
+    return !vocab.empty() && dflash2_head_mode(vocab.size()) == Dflash2Head::Listed &&
+           bytes > 0 && bytes % 256 == 0 && second >= first && bytes <= second - first;
+}
+
+/// The two listed BF16 row arrays and the token-to-column index (shortlist_selector).
+inline uint64_t dflash2_selector_bytes(uint64_t listed, uint64_t rank, uint64_t rows) {
+    return 2 * cuda_malloc_bytes(listed * rank * sizeof(uint16_t)) + cuda_malloc_bytes(rows * sizeof(int32_t));
+}
 
 /// The base tier of a draft vocabulary of `n` int32 ids (its ids up to the first descent; an added tier may follow) the
 /// head scores: its length, when the list holds 1 .. n_vocab ids and the tier's ids are strictly ascending (so distinct),

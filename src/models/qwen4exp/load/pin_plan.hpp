@@ -146,7 +146,7 @@ inline int64_t max_auto_prefill_chunk(size_t card_count, bool experts_in_vram, b
 /// Extra physical RAM and OS commit margin preserved when auto-selecting in-memory PLE storage on an integrated GPU.
 inline constexpr uint64_t kAutoPleMarginBytes = 6ull << 30;
 
-/// Inputs deciding whether an omitted --ple-io flag switches to in-memory storage on an integrated GPU.
+/// Inputs for automatic RAM placement on an integrated GPU, with either an omitted flag or --ple-io auto.
 struct AutoPleInputs {
     bool integrated = false;
     bool ple_io_given = false;

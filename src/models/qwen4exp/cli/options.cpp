@@ -1,5 +1,6 @@
 #include "basalt/models/qwen4exp/shared_names.hpp"
 #include "options.hpp"
+#include "models/qwen4exp/load/placement.hpp"
 #include "../../../program/cli/help.hpp"
 
 #include "basalt/core/model_file.hpp"
@@ -91,8 +92,8 @@ std::optional<int> prepare_input_options(Options& o) {
 }
 
 std::optional<int> validate_generation_options(const Options& o, bool multi_gpu) {
-    if (o.ple_io == "vram" && multi_gpu) {
-        basalt::log::error("basalt generate", "--ple-io vram requires one GPU per engine");
+    if (const char* reason = generate::ple_card_error(o.ple_io, o.gpus.cards.size())) {
+        basalt::log::error("basalt generate", "%s", reason);
         return 2;
     }
     // positions, cells and pooled-block indices are cast to int32 on the device path.

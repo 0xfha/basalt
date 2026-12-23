@@ -66,11 +66,10 @@ struct CommonOptions {
     /// --kv-resident N: K/V streaming, N cells of each attention layer in VRAM and the rest in page-locked RAM (0: all in
     /// VRAM), for the models that take it
     int64_t kv_resident = model::flag_default::kv_resident;
-    /// --ple-io direct|ram: how the n-gram table is read (direct = unbuffered SSD reads, ram = memory-mapped in RAM),
-    /// for the models with an n-gram table
+    /// --ple-io: the n-gram table location, for models with one.
     std::string ple_io = model::flag_default::ple_io;
     int64_t engram_cache_rows = model::flag_default::ple_row_cache;
-    bool ple_io_given = false;        ///< Explicit --ple-io suppresses automatic selection.
+    bool ple_io_given = false;        ///< Distinguishes an explicit location from the default.
     int diag_rows = model::flag_default::diag_rows;
     /// --diag-gpu-cut N: diagnostic, a two-card split's second card from layer N on, whatever the shares give (0: off)
     int diag_gpu_cut = model::flag_default::diag_gpu_cut;

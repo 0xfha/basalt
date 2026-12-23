@@ -17,6 +17,7 @@
 #include "basalt/model/adapter.hpp"
 #include "basalt/model/multi_gpu.hpp"
 #include "basalt/model/peer_hooks.hpp"
+#include "basalt/platform/memory.hpp"
 
 namespace basalt::core {
 class ModelFile;
@@ -69,7 +70,7 @@ struct MemoryAsk {
     int64_t context = 0;
     /// The planner's reads of the pack, shared by this ask's copies (the driver's alternatives).
     std::shared_ptr<PackReads> reads = std::make_shared<PackReads>();
-    uint64_t optional_pin_room = 0;  ///< conservative budget before the reserve, zero if unknown
+    platform::HostMemory host_room;  ///< same snapshot, including the leaf and shared limits for optional allocations
     void sample_host();
 };
 
@@ -99,7 +100,7 @@ struct CardMemory {
 struct HostMemory {
     int64_t experts = 0;           ///< routed experts the CPU computes (those no card holds)
     uint64_t expert_bytes = 0;     ///< RAM holding experts (a page-locked copy may hold every expert)
-    std::string ple_mode;          ///< --ple-io for a model with an n-gram table: "direct" (read from the file per token) or "ram"
+    std::string ple_mode;          ///< resolved location of the n-gram table, empty for a model without one
     uint64_t ple = 0;              ///< the table in RAM mode, or direct mode's planned row-cache metadata
     uint64_t pinned = 0;           ///< other page-locked buffers: the token embedding, codebooks, checkpoints
     uint64_t pageable = 0;         ///< ordinary (non page-locked) host RAM the start takes, counted apart from `pinned`
@@ -121,6 +122,7 @@ struct MemoryPlan {
     /// "ram": it starts with experts off the cards at start or at full context. "no": the start refuses.
     std::string verdict;
     std::string why;               ///< for "no": what is short, in the start's own words
+    int64_t shortest = 0;          ///< the shortest context the model takes, in `longest`'s units (0: no floor)
     /// Whether every expert stays on the cards with the whole context in use.
     bool fits_full() const;
 };

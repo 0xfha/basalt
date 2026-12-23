@@ -8,6 +8,9 @@
 
 #include "basalt/artifact/gguf_reader.hpp"
 #include "basalt/core/model_file.hpp"
+#include "basalt/core/gpu_mem_info.hpp"
+#include "basalt/core/on_device.hpp"
+#include "models/qwen4exp/load/ple_auto.hpp"
 #include "basalt/log.hpp"
 #include "basalt/models/qwen4exp/decode/layout.hpp"
 #include "basalt/models/qwen4exp/kernels/verify_kernels.hpp"
@@ -36,10 +39,20 @@ public:
 
     std::optional<int> run(program::CommonOptions& o, std::vector<program::GpuCard>& cards) const override {
         auto& options = static_cast<Options&>(o);
-        if (options.ple_io == "auto") {
-            options.plan_spec = planned_spec(options);
-            options.ple_io = auto_ple_mode(options);
-            basalt::log::info("basalt generate", "--ple-io auto selected %s", options.ple_io.c_str());
+        // Resolve once on the main card, before the loader starts allocating.
+        if (options.gpus.cards.empty()) {
+            if (options.ple_io == "auto") options.ple_io = "direct";
+        } else {
+            const core::OnDevice on(options.gpus.cards.front().device);
+            if (automatic_ple(options.ple_io, options.ple_io_given, core::current_device_integrated())) {
+                const bool explicit_auto = options.ple_io == "auto";
+                options.plan_spec = planned_spec(options);
+                options.ple_io = auto_ple_mode(options);
+                options.ple_io_given = true;
+                if (explicit_auto || options.ple_io == "ram")
+                    basalt::log::info("basalt generate", "%s selected %s",
+                                      explicit_auto ? "--ple-io auto" : "integrated GPU", options.ple_io.c_str());
+            }
         }
         return run_engine(options, cards);
     }

@@ -1,7 +1,7 @@
 // The whole start of a Flash-Next engine, in order: its stack frames hold the resources while the server runs.
 #include <cuda_runtime.h>
 
-#include "basalt/models/vram_reserve.hpp"
+#include "placement.hpp"
 #include "basalt/program/flag_rules.hpp"
 #include "basalt/core/diag.hpp"
 #include "basalt/core/cuda_cc.hpp"
@@ -88,35 +88,11 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
         }
         if (dense_pack && !srcs.experts.empty())
             return fatal_start_error(o.model + " is a dense model (no expert_count) and has an experts section");
-        const bool has_mtp = !srcs.mtp_dense.empty() && !srcs.mtp_dense_index.empty() && !srcs.mtp_experts.empty();
-        // the DMTP drafter: the MTP proposes T1 and the pack's dmtp section drafts T2..T7 behind it; it takes precedence
-        // over the plain block drafter's auto-pick (the taps are read on the card that runs the whole stack, so no split/tensor)
-        const bool has_dmtp = !srcs.dmtp.empty();
-        // CUDA0 runs the whole stack on one card and beside a peer (the peer holds expert copies only), so the block
-        // drafters' taps are read there in both; a layer split puts the stack on several cards
-        const bool whole_stack = o.gpus.mode == basalt::program::GpuMode::One || o.gpus.mode == basalt::program::GpuMode::Peer;
-        const bool dmtp_on = has_dmtp && has_mtp &&
-                             o.gpus.mode != basalt::program::GpuMode::Split &&
-                             o.gpus.mode != basalt::program::GpuMode::Tensor &&
-                             (o.drafter == "dmtp" || (o.drafter.empty() && whole_stack));
-        // the pack's plain block drafter (one card, beside a peer, TP=2, or across a layer split), or the MTP when --drafter mtp asks for it
-        const bool block = !dmtp_on && !srcs.dflash2.empty() &&
-                           (o.drafter == "dflash2" || o.drafter.empty());
-        if (o.drafter == "dflash2" && !block)
-            return fatal_start_error(o.model + (srcs.dflash2.empty() ? " has no dflash2 section" : ": --drafter dflash2 is unavailable"));
-        if (o.drafter == "dmtp") {
-            if (!has_dmtp) return fatal_start_error(o.model + " has no dmtp section");
-            if (!has_mtp) return fatal_start_error(o.model + " has no MTP drafter: the dmtp drafter needs it for its first token");
-            if (o.gpus.mode == basalt::program::GpuMode::Split) return fatal_start_error("--drafter dmtp runs without a layer split");
-            if (o.gpus.mode == basalt::program::GpuMode::Tensor) return fatal_start_error("--drafter dmtp runs without gpu-mode tensor");
-        }
-        if (o.drafter == "mtp" && !has_mtp) return fatal_start_error(o.model + " has no MTP drafter");
-        if (dmtp_on) {
-            o.dmtp = o.model;
-            o.mtp = o.model;   // the DMTP round runs the MTP for T1 beside the block
-        }
-        else if (block) o.dflash2 = o.model;
-        else if (has_mtp) o.mtp = o.model;
+        const auto draft = select_drafters(srcs, o.gpus.mode, o.drafter);
+        if (!draft.error.empty()) return fatal_start_error(o.model + draft.error);
+        if (draft.dmtp) o.dmtp = o.model;
+        if (draft.mtp) o.mtp = o.model;
+        if (draft.dflash2) o.dflash2 = o.model;
         // the expert profile: the one --expert-profile names, else the engine's for this model when it has one
         uint64_t prof_bytes = 0;
         if (dense_pack) {
@@ -284,12 +260,9 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
     }
     bool multi_gpu = split_mode && !split_same;
     constexpr int kPairMib0 = serve::kPipeReserveMib;
-    {   // the unset value is the model's default spare: Qwen4-35B-A3B's own where a full card fails an allocation (a
-        // driver that pages device memory stalls well above the floor, so it keeps qwen4exp's)
-        const bool a3b_default = a3b_pack && !basalt::platform::gpu_memory_pages();
-        const basalt::program::VramReserve reserve = basalt::program::resolve_vram_reserve(
-            o.vram_reserve_given, o.vram_reserve_mib,
-            a3b_default ? basalt::models::kQwen4A3bReserve.mib : basalt::models::kQwen4expReserve.mib, vram_floor_mib());
+    {
+        const auto reserve = start_reserve(o.vram_reserve_given, o.vram_reserve_mib, a3b_pack,
+                                           basalt::platform::gpu_memory_pages(), vram_floor_mib());
         basalt::program::log_vram_reserve("basalt generate", reserve);
         o.vram_reserve_mib = reserve.mib;
     }

@@ -3,6 +3,8 @@
 // planner's limits and those its section can hold (host only, no pack file).
 #include "basalt/models/qwen4exp/decode/dflash2_checks.hpp"
 
+#include "basalt/models/qwen4exp/decode/dflash2_vocab.hpp"
+
 #include <cstdio>
 #include <string>
 
@@ -22,6 +24,15 @@ static Json entry(const std::string& text) {
 }
 
 int main() {
+    FileRange list("draft_vocab");
+    list.held = std::make_shared<const std::vector<uint8_t>>(4);
+    check(!dflash2_shortlist({}, 512, 0, 512), "no list keeps the whole codebooks on the device");
+    check(!dflash2_shortlist(list, 512, 0, 510), "overlapping codebooks stay on the device");
+    check(!dflash2_shortlist(list, 510, 0, 512), "a cut must preserve device alignment");
+    check(dflash2_shortlist(list, 512, 0, 512), "a listed head can cut adjacent codebooks");
+    check(dflash2_selector_bytes(40282, 256, 248320) == 42936320,
+          "two listed row uploads and the token index each take a device allocation");
+
     const uint64_t sec = 1 << 20;
     uint64_t off = 7;
     Json ok = entry("{\"offset\": 4096, \"bytes\": 8192}");

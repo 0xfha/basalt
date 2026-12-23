@@ -195,6 +195,12 @@ if(BUILD_TESTING)
   target_include_directories(qwen4exp_late_sizes_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/include)
   target_link_libraries(qwen4exp_late_sizes_test PRIVATE model_qwen4exp warnings)
   basalt_cpu_test(NAME qwen4exp_late_sizes_test COMMAND qwen4exp_late_sizes_test)
+
+  add_executable(qwen4exp_placement_test tests/models/qwen4exp/load/placement_test.cpp src/program/cli/help.cpp)
+  target_include_directories(qwen4exp_placement_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  target_link_libraries(qwen4exp_placement_test PRIVATE model_qwen4exp warnings)
+  basalt_cpu_test(NAME qwen4exp_placement_test COMMAND qwen4exp_placement_test)
+
   add_executable(qwen4exp_pin_plan_test tests/models/qwen4exp/pin_plan_test.cpp)
   target_include_directories(qwen4exp_pin_plan_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/include)
   target_link_libraries(qwen4exp_pin_plan_test PRIVATE warnings)
