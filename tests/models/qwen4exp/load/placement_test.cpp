@@ -82,14 +82,17 @@ int main() {
 
     const std::vector<int64_t> blobs{257, 256, 128};
     std::string why;
-    CHECK(profile_slots(blobs, 2, 512, 768, false, why, 128) == 2 && why.empty());
-    CHECK(profile_slots(blobs, 2, 512, 767, false, why, 128) == 1);
+    CHECK(profile_slots(blobs, 2, 512, 768, false, why, 128, 2) == 2 && why.empty());
+    CHECK(profile_slots(blobs, 2, 512, 767, false, why, 128, 2) == 1);
     CHECK(why.find("--expert-cache 2: only 1") != std::string::npos);
     why = "KV floor";
-    CHECK(profile_slots(blobs, 2, 512, 0, false, why, 128) == 0 && why == "KV floor");
+    CHECK(profile_slots(blobs, 2, 512, 0, false, why, 128, 2) == 0 && why == "KV floor");
     why.clear();
-    CHECK(profile_slots(blobs, 5, 512, 1024, false, why, 128) == 3 && why.empty());
-    CHECK(profile_slots(blobs, 2, 512, 1024, true, why, 128) == 3 && why.empty());
+    CHECK(profile_slots(blobs, 5, 512, 1024, false, why, 128, 5) == 3 && why.empty());
+    CHECK(profile_slots(blobs, 2, 512, 1024, true, why, 128, 2) == 3 && why.empty());
+    // Two largest blobs' bytes hold all three: the count asked for stops it, also after a split lowered the count.
+    CHECK(profile_slots(blobs, 2, 512, 1024, false, why, 128, 2) == 2 && why.empty());
+    CHECK(profile_slots(blobs, 2, 512, 1024, false, why, 128, 3) == 3 && why.empty());
     CHECK(profile_bytes(blobs, 2) == 768 && profile_bytes(blobs, 5) == 1024);
     const uint64_t direct = split_host_mapping(1ull << 30, 1ull << 29, 0);
     CHECK(split_host_mapping(1ull << 30, 1ull << 29, 11520258048ull) - direct == 22500504);

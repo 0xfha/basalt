@@ -45,16 +45,17 @@ inline Drafters select_drafters(const core::ModelSources& src, program::GpuMode 
 
 inline int64_t dmtp_cells(int64_t context) { return std::min<int64_t>(context, 262144); }
 
-// An explicit count names a prefix of the ranked profile. The cache is filled before
+// An explicit count names a prefix of the ranked profile. `cap` is the count asked for: a split can lower `count` in
+// units of the largest blob, whose bytes hold more of the smaller ones. The cache is filled before
 // late allocations and growth of the elastic KV, which affect full-context residency.
 inline int64_t profile_slots(const std::vector<int64_t>& blobs, int64_t count, uint64_t stride, uint64_t room,
-                             bool automatic, std::string& refusal, int reserve_mib) {
-    const int64_t fit = core::blobs_within(blobs, std::min((uint64_t) count * stride, room));
+                             bool automatic, std::string& refusal, int reserve_mib, int64_t cap) {
+    const int64_t fit = core::blobs_within(blobs, std::min((uint64_t) count * stride, room), automatic ? INT64_MAX : cap);
     if (automatic) return fit;
     const int64_t asked = std::min<int64_t>(count, (int64_t) blobs.size());
     if (fit < asked && refusal.empty())
         refusal = core::exact_slots_refusal(count, fit, "", room + ((uint64_t) reserve_mib << 20), reserve_mib);
-    return std::min(fit, asked);
+    return fit;
 }
 
 inline uint64_t profile_bytes(const std::vector<int64_t>& blobs, int64_t slots) {

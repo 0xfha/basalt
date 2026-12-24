@@ -147,6 +147,8 @@ int cache_size(Context& context) {
     const uint64_t max_cache_blob = basalt::kernels::cpu::expert_layout().max_blob;
     const uint64_t cache_slot_bytes = profile.empty() ? max_cache_blob : (max_cache_blob + 255) / 256 * 256;
     const bool auto_cache = o.expert_cache < 0;
+    // The split path below can reduce the byte budget in units of the largest blob. Keep the original count cap.
+    const int64_t max_profile_slots = auto_cache ? INT64_MAX : o.expert_cache;
     if (o.expert_cache < 0) {
         // the prompt path's cuBLAS handle is made now, so the free figure below already has its device memory out
         if (o.serve && o.prefill_chunk > 0 && !basalt::prefill::Gemm::prepare_handle(err)) return fatal_start_error(err);
@@ -475,7 +477,7 @@ int cache_size(Context& context) {
         for (const auto& pr : profile) blobs.push_back((int64_t) lay.blob_size(pr.first, pr.second));
         std::string refusal;
         const int64_t n_sized = profile_slots(blobs, o.expert_cache, cache_slot_bytes, free_room, auto_cache,
-                                              refusal, o.vram_reserve_mib);
+                                              refusal, o.vram_reserve_mib, max_profile_slots);
         if (!refusal.empty()) return fatal_start_error(refusal);
         sized_slots.assign(blobs.begin(), blobs.begin() + n_sized);
         o.expert_cache = (int) sized_slots.size();
