@@ -95,7 +95,8 @@ class Service(ServiceLoad, ServiceStatus, ServicePrompt, ServiceRaw, ServiceStre
         budget_req = sampling
         budget_ready = False
         sampling = self.with_defaults(sampling)
-        stream_tool_args = self._stream_tool_args_enabled(sampling)
+        stream_tool_args = (self._stream_tool_args_enabled(sampling) and stream_tools
+                            and bool((sampling or {}).get("stream")))
         # A request that runs its thinking at its own temperature needs the tag that ends it: the engine reads the
         # reply's picks, so the serve sends the token id, or the ordinary tokens that spell it. Apply the model and
         # launch defaults first so they get the same IDs as an explicit request.
@@ -251,6 +252,7 @@ class Service(ServiceLoad, ServiceStatus, ServicePrompt, ServiceRaw, ServiceStre
                     quoted, quoted_n, marker = False, 0, ""   # the answer ended inside a quote: its marker is text
                     pt_settled = False                  # the engine's PT line was applied to the total cap
                     notified = False                    # `on_taken` has run: the engine has a token
+                    loop_limit = self.thinking_loop_tokens
                     watch = ThinkWatch()
                     reply_at = None                     # the prompt's token count where this reply's own tokens begin (once a pass continues it)
                     room_exhausted = False
@@ -408,7 +410,9 @@ class Service(ServiceLoad, ServiceStatus, ServicePrompt, ServiceRaw, ServiceStre
                                     if (not closed_early
                                             and (can_close_thinking(parser, detok)
                                                  or (self.dialect.closes_message_for_call
-                                                     and parser.state == "reasoning" and not detok.pending()))):
+                                                     and (parser.state == "reasoning"
+                                                          or getattr(parser, "continues_reasoning", lambda: False)())
+                                                     and not detok.pending()))):
                                         n -= 1              # the end token is not part of the reply
                                         ended_thinking = True
                                         break
@@ -435,7 +439,8 @@ class Service(ServiceLoad, ServiceStatus, ServicePrompt, ServiceRaw, ServiceStre
                                     break
                                 raw_ids.append(t)
                                 seg.append(t)
-                                watch.token(t, parser.state == "reasoning")
+                                if loop_limit:
+                                    watch.token(t, parser.state == "reasoning")
                                 thinking_n += parser.state == "reasoning"
                                 piece = detok.push(t)
                                 tail = (tail + piece)[-2:]
@@ -460,7 +465,7 @@ class Service(ServiceLoad, ServiceStatus, ServicePrompt, ServiceRaw, ServiceStre
                                         continue
                                     if not (live is not None and live.answer_now.is_set()):
                                         think_stagnated = watch.stagnated(piece, True, self.thinking_max_codeblocks)
-                                        if not (watch.looping(self.thinking_loop_tokens) or think_stagnated):
+                                        if not (think_stagnated or (loop_limit and watch.looping(loop_limit))):
                                             pending_pieces.append(piece)
                                             continue
                                 raw_piece = piece
@@ -522,7 +527,7 @@ class Service(ServiceLoad, ServiceStatus, ServicePrompt, ServiceRaw, ServiceStre
                                 if think_stagnated is None:
                                     think_stagnated = watch.stagnated(raw_piece, parser.state == "reasoning",
                                                                       self.thinking_max_codeblocks)
-                                think_looped = watch.looping(self.thinking_loop_tokens) or think_stagnated
+                                think_looped = (loop_limit and watch.looping(loop_limit)) or think_stagnated
                                 if think_looped and can_close_thinking(parser, detok):
                                     wrap = looped = True
                                     loop_reason = think_looped

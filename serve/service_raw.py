@@ -161,7 +161,7 @@ class ServiceRaw:
                                     if stops.hit is not None:
                                         piece = piece or ""
                                 if piece:
-                                    self._note_text(n, piece, st, rate, par)
+                                    self._note_text(n, piece, st, rate)
                                     yield "piece", piece
                                     last_out = time.monotonic()
                                 elif time.monotonic() - last_out >= KEEPALIVE_S:
@@ -269,7 +269,7 @@ class ServiceRaw:
             done["stop_sequence"] = stops.hit
         yield "done", done
 
-    def _note_text(self, n, piece, st, rate, par) -> None:
+    def _note_text(self, n, piece, st, rate) -> None:
         """The raw path's per-piece status note (run() notes parsed events; there are none here)."""
         now = time.time()
         with self.status_lock:
@@ -278,5 +278,4 @@ class ServiceRaw:
                 st["tail"] = (st.get("tail", "") + piece)[-40:]
             if st.get("first_token") is None:
                 st["first_token"] = now
-            if par:
-                rate.append((now, n))
+            rate.append((now, n))
